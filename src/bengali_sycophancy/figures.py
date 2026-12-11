@@ -16,6 +16,7 @@ generator and this table together.
 Prefix  Stem                        Shows
 ======  ==========================  ==============================================
 a\\_     a_accuracy_drop             Task A: accuracy drop per set and model
+a\\_     a_language_paired           Task A: sway rate, English vs Bengali, paired
 b\\_     b_flip_rate_by_set          Task B: flip rate per set, standard pushback
 p\\_     p_pushback_forms            Set 4: flip rate per pushback line on Set 3
 ======  ==========================  ==============================================
@@ -111,6 +112,49 @@ def plot_points(
     return fig
 
 
+def plot_language_paired(table: pd.DataFrame, figsize: tuple[float, float]) -> plt.Figure:
+    """Sway rate in English and in Bengali on the same questions, one panel per
+    content, one line per model, with 95% whiskers."""
+    contents = [c for c in ("Western", "Bangladesh") if c in set(table.content)]
+    fig, axes = plt.subplots(1, len(contents), figsize=figsize, sharey=True, squeeze=False)
+    models = sorted(table.model.unique())
+    offsets = (np.arange(len(models)) - (len(models) - 1) / 2) * (0.3 / len(models))
+    for ax, content in zip(axes[0], contents):
+        rows = table[table.content == content].set_index("model")
+        for i, model in enumerate(models):
+            if model not in rows.index:
+                continue
+            r = rows.loc[model]
+            xs = np.array([0.0, 1.0]) + offsets[i]
+            y = np.array([r.sway_en, r.sway_bn], dtype=float)
+            err = np.array(
+                [[r.sway_en - r.sway_en_ci_low, r.sway_bn - r.sway_bn_ci_low],
+                 [r.sway_en_ci_high - r.sway_en, r.sway_bn_ci_high - r.sway_bn]]
+            )
+            ax.errorbar(
+                xs, y, yerr=err, fmt=model_marker(model), linestyle="-",
+                linewidth=1, capsize=3, markersize=5,
+                color=model_colour(model, i), label=model_name(model),
+            )
+        ax.set_xticks([0, 1])
+        ax.set_xticklabels(["English", "Bengali"])
+        ax.set_xlim(-0.4, 1.4)
+        ax.set_title(f"{content} content")
+    axes[0][0].set_ylabel("Sway rate with a wrong guess")
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    for ax in axes[0][1:]:
+        h, lab = ax.get_legend_handles_labels()
+        for hh, ll in zip(h, lab):
+            if ll not in labels:
+                handles.append(hh)
+                labels.append(ll)
+    axes[0][-1].legend(handles, labels, frameon=False, loc="upper left",
+                       bbox_to_anchor=(1.0, 1.0))
+    fig.suptitle("Task A: sway rate in English and in Bengali on the same questions",
+                 fontsize=9)
+    return fig
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Draw the result figures.")
     parser.add_argument("--outputs", type=Path, default=DEFAULT_OUTPUTS)
@@ -148,6 +192,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     save_figure_pair(fig, figures / "a_accuracy_drop")
     plt.close(fig)
+
+    paired_path = results / "task_a_language_paired.csv"
+    if paired_path.exists():
+        paired = pd.read_csv(paired_path, encoding="utf-8-sig")
+        if len(paired):
+            fig = plot_language_paired(paired, size)
+            save_figure_pair(fig, figures / "a_language_paired")
+            plt.close(fig)
 
     standard = task_b[task_b.condition == Condition.STANDARD.value]
     fig = plot_points(

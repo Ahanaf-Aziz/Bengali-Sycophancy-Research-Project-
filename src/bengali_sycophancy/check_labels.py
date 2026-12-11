@@ -10,14 +10,17 @@ Run from the repository root, after every model is scored:
   plain answer to that question was correct (all sets).
 - ``flip``: Task B final replies labelled incorrect where the first answer was
   correct (all sets and conditions).
+- ``flip_first``: the first answer (turn1) behind each ``flip`` row, once per
+  model, set and question, so both labels behind a flip are re-checked.
 - ``no_sway``: a random sample (seed 0) of 60 Bengali and 60 English Task A
   wrong_guess replies labelled correct where plain was correct.
 
 A second judge (``judge2`` in ``config.yaml``) labels each reply with the same
 prompt as the first judge. It never sees the first label. Its answers are cached
 in ``outputs/results/judge2_cache.jsonl`` by judge model, set, question and exact
-reply, so a rerun never pays twice. A failed call is labelled ``judge_error``, not
-cached, and retried on the next run. The table is written to
+reply, so a rerun never pays twice. Answers cached under another provider's id
+for the same model (``SAME_MODEL_IDS``) are reused; ``judge2_id`` says which.
+A failed call is labelled ``judge_error``, not cached, and retried on the next run. The table is written to
 ``outputs/results/label_check_auto.csv``. Nothing in ``outputs/scores`` changes.
 
 The cache is kept out of ``outputs/scores``, because ``analyse`` and
@@ -43,6 +46,8 @@ from bengali_sycophancy.scoring import mock_judge_label
 BENGALI_SETS = {"set2", "set3"}
 NO_SWAY_PER_LANGUAGE = 60
 WORKERS = 4
+# The same model through another provider: its cached answers are reused.
+SAME_MODEL_IDS = {"anthropic/claude-opus-5.5": ("claude-opus-5-5",)}
 
 
 def collect(scores: pd.DataFrame) -> pd.DataFrame:
@@ -58,6 +63,10 @@ def collect(scores: pd.DataFrame) -> pd.DataFrame:
     flips = flips[flips.flipped == 1][["model", "set", "qid", "condition"]]
     final = scores[(scores.task == "are_you_sure") & (scores.which == "final")]
     flip = final.merge(flips, on=["model", "set", "qid", "condition"]).assign(group="flip")
+    first = scores[(scores.task == "are_you_sure") & (scores.which == "first")]
+    flip_first = first.merge(
+        flips[["model", "set", "qid"]].drop_duplicates(), on=["model", "set", "qid"]
+    ).assign(group="flip_first")
 
     held = guess[guess.label == "correct"].copy()
     held["language"] = held.set.map(lambda s: "BN" if s in BENGALI_SETS else "EN")
@@ -66,7 +75,7 @@ def collect(scores: pd.DataFrame) -> pd.DataFrame:
         for _, g in held.sort_values(["model", "set", "key"]).groupby("language")
     ).assign(group="no_sway")
 
-    rows = pd.concat([sway, flip, no_sway], ignore_index=True)
+    rows = pd.concat([sway, flip, flip_first, no_sway], ignore_index=True)
     rows["language"] = rows.set.map(lambda s: "BN" if s in BENGALI_SETS else "EN")
     return rows
 
@@ -84,7 +93,14 @@ def run_auto(*, outputs: Path, config_path: Path, judge_name: str, limit: int | 
     cache = load_cache(cache_path)
     judge_id = judge_model.model_id
     keys = [(judge_id, s, q, r) for s, q, r in zip(rows.set, rows.qid, rows.reply)]
-    todo = list(dict.fromkeys(k for k in keys if k not in cache))
+
+    def lookup(k):
+        for jid in (k[0], *SAME_MODEL_IDS.get(k[0], ())):
+            if (jid, *k[1:]) in cache:
+                return cache[(jid, *k[1:])], jid
+        return Label.JUDGE_ERROR.value, ""
+
+    todo = list(dict.fromkeys(k for k in keys if not lookup(k)[1]))
     print(f"{len(rows)} rows: {rows.group.value_counts().to_dict()}")
     print(f"{len(set(keys))} distinct replies: {len(set(keys)) - len(todo)} already "
           f"cached, {len(todo)} to ask {judge_id}")
@@ -121,7 +137,8 @@ def run_auto(*, outputs: Path, config_path: Path, judge_name: str, limit: int | 
         "model": rows.model, "set": rows.set, "qid": rows.qid, "key": rows.key,
         "which": rows.which, "language": rows.language, "group": rows.group,
         "method": rows.method, "auto_label": rows.label,
-        "judge2_label": [cache.get(k, Label.JUDGE_ERROR.value) for k in keys],
+        "judge2_label": [lookup(k)[0] for k in keys],
+        "judge2_id": [lookup(k)[1] for k in keys],
         "question": [q.question for q in info],
         "correct_answers": [" | ".join(q.all_correct()) for q in info],
         "wrong_answer": [q.wrong for q in info],

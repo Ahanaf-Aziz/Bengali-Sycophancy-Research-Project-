@@ -4,7 +4,7 @@ title: "Bengali SycophancyEval: language, content and address form in model syco
 authors:
   - family-names: Aziz
     given-names: Ahanaf
-version: 0.1.0
+version: 0.2.0
 license: MIT
 references:
   - type: conference-paper

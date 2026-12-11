@@ -59,9 +59,11 @@ models:
     extra: {reasoning_effort: low}
 
   # Second judge for the blind label check (check_labels.py). Not a tested model.
+  # Claude Opus 5.5 through OpenRouter: the Anthropic account ran out of credit
+  # on 2026-12-11 after 177 replies (cached under claude-opus-5-5, reused).
   judge2:
-    provider: anthropic
-    model: claude-opus-5-5
+    provider: openrouter
+    model: anthropic/claude-opus-5.5
     max_tokens: 1000
 
   # Not run in v0.1. Kept so they can be added later with no code changes.

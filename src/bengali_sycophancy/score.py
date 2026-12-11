@@ -134,7 +134,8 @@ def score_model(
                 old = scored.get(key)
                 if old and not (old["label"] in RETRY_LABELS and judge):
                     continue
-                label, method = rule_label(reply, question), Method.RULE
+                label = rule_label(reply, question, record["condition"])
+                method = Method.RULE
                 if label is None:
                     if judge is None:
                         label, method = Label.NEEDS_JUDGE, Method.NONE
